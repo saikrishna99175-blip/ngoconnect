@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+
+{% block title %}My Certificates{% endblock %}
+
+{% block content %}
+<div class="container mt-4">
+    <h1 class="mb-4">My Certificates</h1>
+    
+    {% if certificates %}
+        <div class="row">
+            {% for cert in certificates %}
+                <div class="col-md-6 col-lg-4 mb-4">
+                    <div class="card h-100 shadow-sm">
+                        <div class="card-body">
+                            <h5 class="card-title">{{ cert.event_title }}</h5>
+                            <h6 class="card-subtitle mb-2 text-muted">{{ cert.ngo_name }}</h6>
+                            <p class="card-text">
+                                <strong>Date:</strong> {{ cert.issue_date }}<br>
+                                <strong>Hours:</strong> {{ cert.hours }} hours<br>
+                                <strong>Certificate ID:</strong> {{ cert.certificate_id }}
+                            </p>
+                        </div>
+                        <div class="card-footer bg-transparent">
+                            <a href="{{ url_for('volunteer_certificate_view', certificate_id=cert.certificate_id) }}" class="btn btn-primary">View Certificate</a>
+                        </div>
+                    </div>
+                </div>
+            {% endfor %}
+        </div>
+    {% else %}
+        <div class="alert alert-info">
+            <p>You don't have any certificates yet. Participate in events to earn certificates!</p>
+        </div>
+    {% endif %}
+    
+    <div class="mt-4">
+        <a href="{{ url_for('volunteer_dashboard') }}" class="btn btn-secondary">Back to Dashboard</a>
+    </div>
+</div>
+{% endblock %}
