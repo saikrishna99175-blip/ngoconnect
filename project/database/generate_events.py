@@ -21,6 +21,14 @@ def random_future_datetime(days=45):
 
 
 def build_title(ngo_name: str, category: str) -> str:
+    """Generate a short, template-based event title for an NGO using the given category.
+    Parameters:
+        - ngo_name (str): Name of the NGO to include in the title.
+        - category (str): Category or activity type; the substring before the first comma is used and, if falsy, defaults to 'Community'.
+    Returns:
+        - str: A title string selected from predefined templates (containing placeholders '{cat}' and '{ngo_name}'), truncated to 100 characters.
+    Example:
+        - build_title("Helping Hands", "Health, Education") -> e.g. "{cat} Workshop - {ngo_name}" (templates contain placeholders and are not interpolated further)."""
     cat = (category or 'Community').split(',')[0].strip()
     seeds = [
         f"{cat} Drive with {ngo_name}",
@@ -34,6 +42,13 @@ def build_title(ngo_name: str, category: str) -> str:
 
 def event_exists(ngo_id: int, title: str, start_date: datetime) -> bool:
     # Idempotency check: same NGO + same title + same date (to the day)
+    """Check whether an event with the same NGO, title, and start date (day precision) already exists in the database.
+    Parameters:
+        - ngo_id (int): Identifier of the NGO to which the event belongs.
+        - title (str): Title of the event to check for duplicates.
+        - start_date (datetime): Start date/time of the event; only the calendar date (day) is used for comparison.
+    Returns:
+        - bool: True if an event with the same NGO, title, and start day exists; False otherwise."""
     start_day = start_date.date()
     existing = (
         Event.query
@@ -46,6 +61,22 @@ def event_exists(ngo_id: int, title: str, start_date: datetime) -> bool:
 
 
 def generate_events(per_ngo=2, limit_ngos=25, only_verified=True, window_days=45):
+    """Generate and insert auto-created Event records for a set of NGOs.
+    Parameters:
+        - per_ngo (int): Number of events to attempt to create for each NGO (default 2).
+        - limit_ngos (int): Maximum number of NGOs to process, ordered by creation date (default 25). If falsy (e.g., 0 or None), all NGOs are processed.
+        - only_verified (bool): If True, only include NGOs with is_verified=True (default True).
+        - window_days (int): Number of days into the future to randomly schedule event start datetimes (default 45).
+    Returns:
+        - tuple(int, int): A tuple (created, processed) where 'created' is the number of Event records added and committed to the database, and 'processed' is the number of NGOs iterated over.
+    Examples:
+        - generate_events()  # create 2 events for up to 25 verified NGOs within 45 days
+        - generate_events(per_ngo=5, limit_ngos=None, only_verified=False, window_days=30)
+    # create up to 5 events for all NGOs (verified or not) within 30 days
+    Notes:
+        - The function skips creating an event if a matching event already exists (via event_exists).
+        - Events are committed to the database after processing each NGO to preserve progress.
+        - Relies on application models and helpers (NGO, Event, db.session, random_future_datetime, build_title, event_exists)."""
     created = 0
     q = NGO.query
     if only_verified:
@@ -84,6 +115,15 @@ def generate_events(per_ngo=2, limit_ngos=25, only_verified=True, window_days=45
 
 
 def main():
+    """Generate sample events for NGOs by parsing command-line arguments and invoking generate_events().
+    Parameters:
+        - per_ngo (int): Number of events to generate per NGO (default 2).
+        - limit_ngos (int or None): Maximum number of NGOs to process; use 0 to indicate no limit (default 25).
+        - only_verified (bool): If True, process only verified NGOs (default True unless --include-unverified is set).
+        - include_unverified (bool): If True, include unverified NGOs in processing (default False).
+        - window_days (int): Time window in days for event scheduling (default 45).
+    Returns:
+        - None: Prints a summary to stdout ("NGOs processed" and "Events created") and returns None; the actual creation is performed by generate_events(), which returns (created, total_ngos) internally."""
     import argparse
     parser = argparse.ArgumentParser(description='Generate sample events for NGOs')
     parser.add_argument('--per-ngo', type=int, default=2)

@@ -12,6 +12,15 @@ from .models import db, User, NGO, Volunteer, Donor, Event, TimeSlot, Booking
 
 
 def create_user(email, role, first_name, last_name, password_hash):
+    """Create and persist a new User object with the provided attributes (marks the user as verified and sets created_at to the current UTC time).
+    Parameters:
+        - email (str): User email address.
+        - role (str): Role or permission level for the user.
+        - first_name (str): User's first name.
+        - last_name (str): User's last name.
+        - password_hash (str): Hashed password for authentication.
+    Returns:
+        - User: The newly created User instance added to the current DB session (session flushed but not committed)."""
     user = User(
         email=email,
         role=role,
@@ -30,6 +39,11 @@ def create_sample_data():
     # Basic password hash for all demo users
     # Note: In the app real flow, we use werkzeug generate_password_hash. For seed, store plain for simplicity if needed.
     # Prefer importing from werkzeug, but to keep this module standalone avoid extra deps; tests will login via forms anyway.
+    """Seed the database with sample/demo data: creates an admin, multiple NGOs, volunteers, events, time slots, and example bookings for development and testing.
+    Parameters:
+        - None
+    Returns:
+        - None: This function has no return value; it performs database side effects and commits sample records. It relies on helper functions and model classes (create_user, User, NGO, Volunteer, Event, TimeSlot, Booking) and uses werkzeug.generate_password_hash to create a password hash for seeded users. Intended for use in development/seeding scripts. """
     from werkzeug.security import generate_password_hash
     pw_hash = generate_password_hash("password123")
 

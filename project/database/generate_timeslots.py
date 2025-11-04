@@ -12,6 +12,11 @@ from database.models import db, Event, TimeSlot
 
 def create_timeslots_for_event(event: Event) -> int:
     # If event already has any slots, skip to keep idempotent
+    """Create 2-hour TimeSlot records (9-11, 11-13, 13-15, 15-17) for each day of an Event between start_date and end_date; operation is idempotent.
+    Parameters:
+        - event (Event): Event instance with attributes id, start_date (date), end_date (date), and optional max_volunteers (int). Uses event.id for association and event.max_volunteers (defaults to 10 if falsy) to set slot capacity.
+    Returns:
+        - int: Number of TimeSlot records created. Returns 0 immediately if any TimeSlot already exists for the event (to keep the operation idempotent)."""
     existing = TimeSlot.query.filter_by(event_id=event.id).count()
     if existing > 0:
         return 0
@@ -42,6 +47,11 @@ def create_timeslots_for_event(event: Event) -> int:
 
 
 def main():
+    """Scan all Event records within the Flask application context, create missing time slots for each event, commit created time slots, and print a summary.
+    Parameters:
+        - None (None): This function takes no parameters.
+    Returns:
+        - None: No return value; prints the number of events scanned and time slots created to stdout."""
     with app.app_context():
         total_events = 0
         total_created = 0

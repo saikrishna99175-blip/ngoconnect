@@ -11,6 +11,13 @@ Supports MySQL and SQLite fallback (no-op if already exists).
 """
 
 def mysql_index_exists(conn, schema_name: str, index_name: str) -> bool:
+    """Check whether a specific index exists on the 'donations' table in a given MySQL schema.
+    Parameters:
+        - conn (sqlalchemy.engine.Connection | sqlalchemy.engine.Engine): Active database connection or engine used to execute the query.
+        - schema_name (str): Name of the MySQL schema (database) to search.
+        - index_name (str): Name of the index to check for on the 'donations' table.
+    Returns:
+        - bool: True if the index exists, False otherwise."""
     q = text(
         """
         SELECT COUNT(1) FROM INFORMATION_SCHEMA.STATISTICS

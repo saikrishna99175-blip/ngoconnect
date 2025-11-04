@@ -60,7 +60,18 @@ def rate_limit_admin_requests(max_requests=10, time_window=60):
     """
     def decorator(f):
         @wraps(f)
+        """Rate-limiting decorator that enforces a maximum number of requests per user/IP within a time window and logs violations.
+        Parameters:
+            - f (callable): The view or handler function to be wrapped. The wrapper will call this function when the request is allowed.
+        Returns:
+            - callable: A wrapped function that checks and records request timestamps for the current user (current_user.id if authenticated else request.remote_addr), enforces the configured max_requests within the configured time_window, logs rate-limit violations via log_admin_action, and returns a JSON 429 response when the limit is exceeded."""
         def decorated_function(*args, **kwargs):
+            """Wrapper that enforces a per-user rate limit over a sliding time window for admin requests.
+            Parameters:
+                - args (tuple): Positional arguments forwarded to the wrapped function.
+                - kwargs (dict): Keyword arguments forwarded to the wrapped function.
+            Returns:
+                - Flask response or any: If the caller has exceeded max_requests within the configured time_window, returns a JSON error response with HTTP 429 and logs the event; otherwise returns whatever the wrapped function returns."""
             user_id = current_user.id if current_user.is_authenticated else request.remote_addr
             key = f"rate_limit_admin:{user_id}"
             
@@ -102,7 +113,18 @@ def validate_admin_input(schema):
     """
     def decorator(f):
         @wraps(f)
+        """Decorator that validates incoming Flask request data against a predefined schema and returns a 400 response with error details if validation fails.
+        Parameters:
+            - param1 (callable): The Flask view function to be wrapped. The decorator expects a validation `schema` to be available in the enclosing scope and uses Flask's `request`, `jsonify`, and a logging helper (`log_admin_action`).
+        Returns:
+            - callable: A decorated view function that performs input validation, logs validation failures, returns a JSON error response with status 400 when validation fails, or invokes the original view function when validation succeeds."""
         def decorated_function(*args, **kwargs):
+            """Validate incoming request data against a predefined schema and either return a 400 JSON error response or invoke the wrapped function.
+            Parameters:
+                - param1 (tuple): Positional arguments forwarded to the wrapped function.
+                - param2 (dict): Keyword arguments forwarded to the wrapped function.
+            Returns:
+                - mixed: The return value of the wrapped function if validation passes; otherwise a Flask JSON response tuple ({"errors": {...}}, 400) describing validation errors."""
             data = request.get_json() if request.is_json else request.form
             errors = {}
             
@@ -173,6 +195,12 @@ def admin_required(f):
     @wraps(f)
     @login_required
     def decorated_function(*args, **kwargs):
+        """Decorator wrapper that enforces admin-only access, logs unauthorized attempts, and returns an appropriate Flask response.
+        Parameters:
+            - param1 (tuple): Positional arguments passed through to the wrapped view function (*args).
+            - param2 (dict): Keyword arguments passed through to the wrapped view function (**kwargs).
+        Returns:
+            - flask.Response: If the current user is not an authenticated admin, returns a JSON 403 response when request.is_json is True, otherwise flashes an error and redirects to the login page; if the user is an authenticated admin, returns whatever the wrapped view function returns."""
         if not current_user.is_authenticated or current_user.role != 'admin':
             log_admin_action(
                 action='UNAUTHORIZED_ACCESS_ATTEMPT',
@@ -193,7 +221,18 @@ def admin_permission_required(permission):
     def decorator(f):
         @wraps(f)
         @admin_required
+        """Decorator that wraps a view to require a specific admin permission and handle insufficient-permission responses.
+        Parameters:
+            - f (callable): The view function to wrap.
+        Returns:
+            - callable: A wrapped view function that checks has_admin_permission(current_user, permission), logs an 'INSUFFICIENT_PERMISSIONS' admin action on failure, returns a JSON 403 error when the request is JSON, or flashes an error and redirects to 'admin_users' for non-JSON requests."""
         def decorated_function(*args, **kwargs):
+            """Decorator wrapper that enforces an admin permission check and either calls the wrapped function or returns an appropriate Flask response when permission is insufficient.
+            Parameters:
+                - args (tuple): Positional arguments forwarded to the wrapped function.
+                - kwargs (dict): Keyword arguments forwarded to the wrapped function.
+            Returns:
+                - flask.Response or tuple: The return value of the wrapped function when the current user has the required permission; otherwise a 403 JSON response (if the request is JSON) or a flashed error message and redirect to the admin users page."""
             if not has_admin_permission(current_user, permission):
                 log_admin_action(
                     action='INSUFFICIENT_PERMISSIONS',
@@ -273,7 +312,26 @@ def rate_limit_admin_requests(max_requests=100, window_minutes=60):
     """Rate limiting decorator for admin requests"""
     def decorator(f):
         @wraps(f)
+        """Decorator that enforces authentication and a simple per-user rate limit using the Flask session.
+        Parameters:
+            - f (callable): The view function to wrap. The decorated function will require current_user to be authenticated and will apply rate limiting based on max_requests and window_minutes from the surrounding scope.
+        Returns:
+            - function: A wrapped Flask view function that returns a JSON error response with appropriate HTTP status codes (401 for unauthenticated, 429 for rate limit exceeded) or calls the original view function when allowed."""
         def decorated_function(*args, **kwargs):
+            """Decorator wrapper enforcing authentication and simple session-based rate limiting for admin endpoints.
+            Parameters:
+                - param1 (tuple): Positional arguments forwarded to the wrapped function.
+                - param2 (dict): Keyword arguments forwarded to the wrapped function.
+            Returns:
+                - Response or tuple: A Flask response (or response tuple) with JSON error and HTTP status when authentication fails (401) or the rate limit is exceeded (429), otherwise returns whatever the wrapped function returns.
+            Notes:
+                - This wrapper expects the decorator scope to provide window_minutes (int) and max_requests (int).
+                - Depends on Flask-Login's current_user, Flask session, jsonify, and a log_admin_action function for auditing.
+                - Uses the session to store per-user request timestamps for simple rate limiting; for production use a shared store (e.g., Redis) instead.
+            Examples:
+                - If the user is not authenticated: returns (jsonify({'error': 'Authentication required'}), 401).
+                - If the user has made >= max_requests within window_minutes: logs the event and returns (jsonify({'error': 'Rate limit exceeded. Maximum {max_requests} requests per {window_minutes} minutes.'}), 429).
+                - Otherwise records the current request timestamp in session and calls the wrapped view function."""
             if not current_user.is_authenticated:
                 return jsonify({'error': 'Authentication required'}), 401
                 
@@ -318,7 +376,18 @@ def validate_admin_input(validation_rules):
     """Input validation decorator for admin operations"""
     def decorator(f):
         @wraps(f)
+        """Decorator that validates request payloads for POST/PUT/PATCH against predefined validation_rules and handles validation errors.
+        Parameters:
+            - f (callable): The view function to be wrapped. The decorator relies on a closure variable validation_rules (dict) mapping field names to rule dicts (e.g. {'required': True, 'type': 'email', 'min_length': 3, 'max_length': 255}).
+        Returns:
+            - callable: A wrapped view function that validates incoming JSON or form data (including route params), logs invalid input, returns a JSON 400 response when request.is_json is True, or flashes errors and redirects for form submissions; otherwise calls and returns the original view's result."""
         def decorated_function(*args, **kwargs):
+            """Validate incoming POST/PUT/PATCH request data against predefined validation_rules and either proceed to the wrapped view or return an appropriate error response.
+            Parameters:
+                - args (tuple): Positional arguments forwarded to the decorated view function.
+                - kwargs (dict): Keyword arguments forwarded to the decorated view function.
+            Returns:
+                - flask.wrappers.Response or tuple: The response from the wrapped view function when validation succeeds, or an error response when validation fails (JSON 400 with an errors list for JSON requests, or a redirect with flashed error messages for form requests)."""
             if request.method in ['POST', 'PUT', 'PATCH']:
                 data = request.get_json() if request.is_json else request.form
                 # Include route params as valid sources for required fields

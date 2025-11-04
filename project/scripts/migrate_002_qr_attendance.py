@@ -5,6 +5,14 @@ from database.models import db
 from sqlalchemy import text
 
 def table_exists(conn, name: str) -> bool:
+    """Check whether a table with the given name exists in the connected database (supports MySQL and SQLite).
+    Parameters:
+        - conn (sqlalchemy.Connection | sqlalchemy.Engine): Active SQLAlchemy connection or engine used to execute the query.
+        - name (str): Name of the table to check for.
+    Returns:
+        - bool: True if the table exists, False otherwise (also returns False if an error occurs).
+    Examples:
+        - table_exists(conn, "users")  # -> True if 'users' table exists"""
     try:
         if conn.dialect.name == 'mysql':
             q = text("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = :t")
@@ -16,6 +24,13 @@ def table_exists(conn, name: str) -> bool:
         return False
 
 def column_exists(conn, table: str, column: str) -> bool:
+    """Check whether a column exists on a given table for a SQLAlchemy connection (supports MySQL and SQLite).
+    Parameters:
+        - conn (sqlalchemy.engine.Connection or Engine): Active SQLAlchemy connection or engine used to execute the check.
+        - table (str): Name of the table to inspect.
+        - column (str): Name of the column to look for.
+    Returns:
+        - bool: True if the column exists in the specified table, False otherwise (also returns False on error)."""
     try:
         if conn.dialect.name == 'mysql':
             q = text("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = :t AND column_name = :c")

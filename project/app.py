@@ -95,6 +95,11 @@ app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
 
 # Ensure MySQL database exists if using MySQL
 def _ensure_mysql_database_exists(db_uri: str):
+    """Ensure the MySQL database referenced by the given URI exists by creating it if missing.
+    Parameters:
+        - db_uri (str): Database URI pointing to a MySQL server and database (e.g. "mysql+pymysql://user:pass@host:port/dbname"). If the scheme is not MySQL or no database name is present, the function does nothing.
+    Returns:
+        - None: This function does not return a value; it silently suppresses errors to avoid blocking application startup."""
     try:
         parsed = urlparse(db_uri)
         if not parsed.scheme.startswith('mysql'):
@@ -156,6 +161,16 @@ class AdminActionForm(FlaskForm):
 # Security headers
 @app.after_request
 def add_security_headers(response):
+    """Add common HTTP security headers to a Flask response object; conditionally enable HSTS in production.
+    Parameters:
+        - response (flask.Response or compatible): The response object to modify. Headers are set in-place.
+    Returns:
+        - flask.Response: The same response object with added security headers:
+            - X-Content-Type-Options: nosniff
+            - X-Frame-Options: DENY
+            - X-XSS-Protection: 1; mode=block
+    Additionally, when the FLASK_ENV environment variable equals 'production', set:
+            - Strict-Transport-Security: max-age=31536000; includeSubDomains"""
     response.headers['X-Content-Type-Options'] = 'nosniff'
     response.headers['X-Frame-Options'] = 'DENY'
     response.headers['X-XSS-Protection'] = '1; mode=block'
@@ -169,6 +184,15 @@ def add_security_headers(response):
 # Ensure csrf_token() and current_year are available in all templates
 @app.context_processor
 def inject_common_context():
+    """Inject common template context used across the application.
+    Parameters:
+        - None: This function accepts no parameters.
+    Returns:
+        - dict: A mapping of context values including:
+            - csrf_token (callable): function to generate a CSRF token (generate_csrf).
+            - current_year (int): current UTC year (falls back to 2025 on error).
+            - admin_permissions (list): admin permissions for the current authenticated user or an empty list.
+            - stats (dict): safe default stats for sidebar badges, e.g. {'pending_users': 0, 'pending_ngos': 0}."""
     try:
         year = datetime.now(UTC).year
     except Exception:
@@ -193,6 +217,19 @@ def handle_csrf_error(e):
 # If UI templates are missing/archived, return a JSON payload instead of a 500
 @app.errorhandler(TemplateNotFound)
 def handle_template_not_found(e):
+    """Return a standardized JSON response when a requested HTML template is not found.
+    Parameters:
+        - e (Exception): The exception raised for the missing template (e.g., jinja2.exceptions.TemplateNotFound).
+    Returns:
+        - tuple: A tuple containing a Flask JSON response (flask.Response) describing the error and an integer HTTP status code (501).
+    Examples:
+        - Returned JSON body:
+    {
+            "error": "ui_removed",
+            "message": "The HTML UI for this route has been removed.",
+            "route": "/requested/path" or None,
+            "template": "<string representation of the exception>"
+    }, 501"""
     try:
         path = request.path
     except Exception:
@@ -253,6 +290,17 @@ def api_csrf_token():
 # Ensure AJAX/JSON requests get a 401 JSON instead of HTML redirect
 @login_manager.unauthorized_handler
 def unauthorized_handler():
+    """Handle unauthenticated requests by returning a JSON 401 for AJAX/JSON requests or flashing and redirecting to the login page for regular requests.
+    Parameters:
+        - None: This function takes no arguments but relies on the Flask request context (flask.request), flash, jsonify, redirect, and url_for.
+    Returns:
+        - flask.Response or tuple: For JSON or AJAX requests returns a tuple (json_response, 401) with an error message; for other requests flashes an error message and returns a redirect response to the login endpoint with the original path in the 'next' query parameter.
+    Examples:
+        - As a Flask-Login unauthorized handler:
+            login_manager.unauthorized_handler(unauthorized_handler)
+        - Behavior:
+            - AJAX/JSON request -> {"error": "Authentication required. Please login and try again."}, 401
+            - Standard request -> flash message and redirect to url_for('login', next=request.path)"""
     try:
         if request.is_json or request.headers.get('X-Requested-With') == 'XMLHttpRequest':
             return jsonify({'error': 'Authentication required. Please login and try again.'}), 401
@@ -272,6 +320,16 @@ def index():
 
 @app.route('/about')
 def about():
+    """Return context and render the "About" page with aggregated site statistics and a timeline.
+    Parameters:
+        - None: This Flask view function takes no parameters and reads data from the application's ORM models (NGO, Volunteer, Donor, Event, Donation).
+    Returns:
+        - flask.Response: A rendered 'about.html' template populated with:
+            - stats: list of dictionaries with short-form counts for Active NGOs, Volunteers, Active Events, Donations, and Lives Impacted.
+            - timeline: list of dictionaries describing milestone years and descriptions.
+    If an exception occurs while gathering data, the template is returned with empty 'stats' and 'timeline' lists as a fallback.
+    Example:
+        - Called as a route handler in Flask: @app.route('/about')(about) which returns the rendered about page to the client."""
     try:
         ngos_count = NGO.query.count()
         volunteers_count = Volunteer.query.count()
@@ -321,6 +379,15 @@ def favicon():
 
 @app.route('/register', methods=['GET', 'POST'])
 def register():
+    """Handle user registration: process POSTed form data to create a User and a role-specific profile (NGO, Volunteer, Donor) or render the registration page for GET requests.
+    Parameters:
+        - None: This is a Flask view function that reads input from flask.request.form. Expected form fields include:
+            - Common: email, password, role, first_name, last_name, phone
+            - NGO (role='ngo'): organization_name, description, mission, website, address, city, state, zip_code, category, established_year
+            - Volunteer (role='volunteer'): bio, skills (list), interests (list) — skills and interests are read with getlist if present
+            - Donor (role='donor'): company_name
+    Returns:
+        - flask.Response: On successful POST, commits new User and profile records and redirects to the 'login' page with a flash message; if the email already exists, flashes an error and redirects back to 'register'; on GET, renders and returns the 'register.html' template."""
     if request.method == 'POST':
         data = request.form
         email = data.get('email')
@@ -389,6 +456,11 @@ def register():
 
 @app.route('/login', methods=['GET', 'POST'])
 def login():
+    """Process user login requests with session-based rate limiting and authentication.
+    Parameters:
+        - None (Flask view): This function takes no arguments; it uses flask.request for form data and flask.session to track failed login attempts.
+    Returns:
+        - Response: A Flask response object. On GET or when authentication fails it renders and returns 'login.html' (and flashes an error); on successful login it updates the user's last_login, resets failed-attempts in session, logs in the user and redirects to the 'dashboard' endpoint."""
     if request.method == 'POST':
         # Simple rate limiting - check session for failed attempts
         failed_attempts = session.get('failed_login_attempts', 0)
@@ -431,6 +503,11 @@ def allowed_file(filename):
 @app.route('/upload', methods=['POST'])
 @login_required
 def upload_file():
+    """Handle file upload from a Flask request: validate presence, filename, allowed type and size, secure and timestamp the filename, save to the configured upload folder, and flash success or error messages.
+    Parameters:
+        - None
+    Returns:
+        - werkzeug.wrappers.Response: A Flask redirect response back to the current request URL after flashing a success or error message."""
     try:
         if 'file' not in request.files:
             flash('No file selected', 'error')
@@ -472,6 +549,11 @@ def upload_file():
 @app.route('/dashboard')
 @login_required
 def dashboard():
+    """Redirect the current authenticated user to the dashboard page corresponding to their role.
+    Parameters:
+        - None
+    Returns:
+        - flask.Response: A Flask redirect response to the admin, NGO, volunteer, or donor dashboard based on current_user.role. If the role is unknown, flashes an error message and redirects to the index page."""
     if current_user.role == 'admin':
         return redirect(url_for('admin_home'))
     elif current_user.role == 'ngo':
@@ -489,6 +571,11 @@ def dashboard():
 @app.route('/ngo/dashboard')
 @login_required
 def ngo_dashboard():
+    """Render the NGO dashboard view, enforcing NGO-only access and loading the NGO profile, statistics, and recent events.
+    Parameters:
+        - None: This view takes no parameters; it uses the current Flask request context and current_user.
+    Returns:
+        - flask.wrappers.Response: A Flask response object — either a redirect to the main dashboard on access denial or missing NGO profile, or a rendered 'ngo/dashboard.html' template populated with the 'ngo' object, recent 'events', and NGO statistics."""
     if current_user.role != 'ngo':
         flash('Access denied. NGO privileges required.', 'error')
         return redirect(url_for('dashboard'))
@@ -507,6 +594,11 @@ def ngo_dashboard():
 @app.route('/volunteer/dashboard')
 @login_required
 def volunteer_dashboard():
+    """Render the volunteer dashboard for the currently authenticated volunteer.
+    Parameters:
+        - None
+    Returns:
+        - flask.Response: A Flask response object. On success returns the rendered 'volunteer/dashboard.html' template with context including the volunteer profile, a list of recent enriched bookings (with fallbacks for missing Event/TimeSlot/NGO data and calculated display statuses), recommended events, completed events count, and aggregated volunteer statistics. If the current user is not a volunteer or no volunteer profile exists, returns a redirect to the main dashboard with an appropriate flash error message."""
     if current_user.role != 'volunteer':
         flash('Access denied. Volunteer privileges required.', 'error')
         return redirect(url_for('dashboard'))
@@ -661,6 +753,18 @@ def volunteer_dashboard():
 @app.route('/donor/dashboard')
 @login_required
 def donor_dashboard():
+    """Render the donor dashboard for the currently authenticated donor, computing donation statistics and lists used to render the template.
+    Parameters:
+        - None
+    Returns:
+        - Response: A Flask response — either a redirect to the main dashboard if the current user is not a donor or their donor profile is missing, or a rendered 'donor/dashboard.html' template populated with:
+            - total_donated (int): sum of the donor's donations in INR.
+            - total_donations (int): number of donation records for the donor.
+            - organizations_supported (int): count of unique NGOs the donor has supported.
+            - lives_impacted (int): rough estimate of lives impacted based on total_donated.
+            - donations (list): the donor's Donation records ordered by most recent.
+            - recommended_ngos (list): a short list of recommended NGOs for the donor.
+            - all_ngos (list): all NGOs (ordered alphabetically when possible) for quick-donate form."""
     if current_user.role != 'donor':
         return redirect(url_for('dashboard'))
     
@@ -702,6 +806,14 @@ def donor_dashboard():
 @app.route('/donor/certificates')
 @login_required
 def donor_certificates():
+    """Render the donor's confirmed donation certificates page; non-donors or missing donor profiles are redirected to the dashboard.
+    Parameters:
+        - None (NoneType): This view takes no direct parameters; it relies on Flask's current_user and application models.
+    Returns:
+        - flask.wrappers.Response: Either a redirect response to the dashboard (when the user is not a donor or donor profile is not found) or the rendered 'donor/certificates.html' template with context containing the donor and their confirmed donations.
+    Examples:
+        - As a logged-in donor with confirmed donations, returns the certificates page populated with confirmed Donation records.
+        - As a non-donor or when the donor profile is missing, issues a redirect to the dashboard and flashes an error when appropriate."""
     if current_user.role != 'donor':
         return redirect(url_for('dashboard'))
     donor = Donor.query.filter_by(user_id=current_user.id).first()
@@ -715,6 +827,17 @@ def donor_certificates():
 @app.route('/donor/certificates/<int:donation_id>')
 @login_required
 def donor_certificate_view(donation_id: int):
+    """Return or download a donor certificate for a confirmed donation, enforcing that the current user is the donor.
+    Parameters:
+        - donation_id (int): ID of the donation for which to retrieve the certificate.
+    Returns:
+        - Response: A Flask response which may be:
+            - a redirect to the dashboard or certificates list if the user is not authorized or donor record is missing,
+            - a rendered HTML template for viewing the certificate,
+            - an attachment response (Content-Disposition) providing the certificate HTML for download when the 'download' query parameter is present.
+    Examples:
+        - Viewing in browser: GET /donor/certificate/123 -> returns rendered certificate HTML.
+        - Downloading file: GET /donor/certificate/123?download=1 -> returns attachment named CERT-123.html."""
     if current_user.role != 'donor':
         return redirect(url_for('dashboard'))
     donor = Donor.query.filter_by(user_id=current_user.id).first()
@@ -740,6 +863,11 @@ def donor_certificate_view(donation_id: int):
 @app.route('/volunteer/achievements')
 @login_required
 def volunteer_achievements():
+    """Render the volunteer achievements page by validating the current user as a volunteer, querying volunteer statistics and recent bookings, and returning the rendered template (or a redirect on error).
+    Parameters:
+        - None: This view function takes no parameters; it uses the current Flask request context and current_user.
+    Returns:
+        - flask.Response: A Flask response that renders 'volunteer/achievements.html' with keys: volunteer, recent_bookings, and volunteer stats; or a redirect response if the user is not a volunteer or the volunteer profile is not found."""
     if current_user.role != 'volunteer':
         flash('Access denied. Volunteer privileges required.', 'error')
         return redirect(url_for('dashboard'))
@@ -849,12 +977,35 @@ def volunteer_achievements():
 @app.route('/volunteers/leaderboard')
 def volunteers_leaderboard():
     # Source leaderboards
+    """Build and render the volunteers leaderboard page by fetching leaderboards, ranking volunteers primarily by hours, and providing both new and backward-compatible template context.
+    Parameters:
+        - None: This view function takes no parameters.
+    Returns:
+        - str: Rendered HTML response for 'volunteers_leaderboard.html'. The template context includes:
+            - top_three (list): The top three volunteers sorted by total hours. Each entry is a dict with keys: id, name, avatar, hours, points, rank.
+            - others (list): Remaining volunteers (same dict format) after the top three.
+            - points_leaders: Raw points leaderboard query result (kept for backward compatibility).
+            - hours_leaders: Raw hours leaderboard query result (kept for backward compatibility).
+    Examples:
+        - Register as a Flask route to display the leaderboard page (e.g., @app.route('/volunteers/leaderboard'))."""
     points_leaders = queries.get_volunteer_leaderboard(limit=50)
     hours_leaders = queries.get_hours_leaderboard(limit=50)
 
     # Build a unified ranking primarily by hours (desc)
     # Fallbacks ensure route works even with sparse data
     def v_to_dict(v, rank=None):
+        """Convert a volunteer-like object into a simple dictionary suitable for display.
+        Parameters:
+            - v (object): Volunteer-like object. Expected attributes: id, user (with first_name and last_name), total_hours, total_points.
+            - rank (int or None): Optional rank value to include in the resulting dictionary.
+        Returns:
+            - dict: A dictionary with keys:
+                - 'id': object's id or None,
+                - 'name': full name or fallback "Volunteer #<id>",
+                - 'avatar': single-character avatar derived from first name (uppercase) or '?' fallback,
+                - 'hours': total_hours (int, default 0),
+                - 'points': total_points (int, default 0),
+                - 'rank': the provided rank value (may be None)."""
         user = getattr(v, 'user', None)
         first = getattr(user, 'first_name', '') or ''
         last = getattr(user, 'last_name', '') or ''
@@ -886,6 +1037,30 @@ def volunteers_leaderboard():
 @app.route('/donations/checkout', methods=['GET'])
 @login_required
 def donation_checkout():
+    """Render the donor checkout page or redirect non-donor users to login.
+    Parameters:
+        - None (function has no direct parameters): This view reads Flask globals and request query parameters:
+            - current_user (flask_login.UserMixin): Expected to have a 'role' attribute; must be 'donor' to access checkout.
+            - request.args (dict-like): Supported query parameters:
+                - ngo or ngo_id (str|int): Optional NGO identifier to preselect an NGO. If invalid or missing, the first NGO
+    ordered by organization_name is used.
+                - amount (str): Optional donation amount to prefill the form.
+                - message (str): Optional donation message (defaults to empty string).
+                - anonymous (str): Optional flag; values 'true', '1', or 'on' are treated as True.
+            - Environment variables:
+                - DONATIONS_UPI_ID (str): Optional UPI ID used in the template (defaults to '8106286518@ptyes').
+                - DONATIONS_UPI_NAME (str): Optional UPI name used in the template (defaults to 'NGO Connect').
+    Returns:
+        - flask.Response: If the current user is not a donor, returns a redirect to the login page (with next set to the requested path).
+    Otherwise returns a rendered 'donor/checkout.html' template populated with:
+            - ngo: selected NGO object
+            - amount: provided amount (or None)
+            - message: provided message (or '')
+            - anonymous: boolean flag
+            - upi_id, upi_name: payment configuration values
+    Examples:
+        - GET /donate?ngo=5&amount=1000&message=Keep+up+the+good+work&anonymous=true  -> renders checkout for NGO id 5 with amount 1000, anonymous True.
+        - GET /donate  -> renders checkout for the first NGO in alphabetical order with no amount or message."""
     if current_user.role != 'donor':
         flash('Please login as a donor to make a donation.', 'error')
         return redirect(url_for('login', next=request.full_path))
@@ -914,6 +1089,26 @@ def donation_checkout():
 @app.route('/api/donations/confirm', methods=['POST'])
 @login_required
 def api_donations_confirm():
+    """Handle donor confirmation of UPI donations by validating input, creating a Donation record, and returning a JSON response.
+    Parameters:
+        - None: This function takes no arguments; it uses the Flask request context and current_user. Expects a JSON payload with:
+            - ngo_id (int): ID of the recipient NGO (required).
+            - amount_inr (float, optional): Donation amount in INR.
+            - upi_reference (str, optional): UPI transaction/reference string used to deduplicate/verify.
+            - message (str, optional): Donor message to the NGO.
+            - anonymous (bool, optional): Whether the donor chooses to remain anonymous.
+    Returns:
+        - flask.Response: A JSON response with message and/or error and an appropriate HTTP status code.
+            - 200: Donation recorded or duplicate reference found (returns donation_id).
+            - 400: Donor profile not found or invalid input.
+            - 403: Current user is not a donor.
+            - 404: NGO not found.
+            - 500: Server error while recording the donation.
+    Example:
+        Request JSON:
+            {"ngo_id": 123, "amount_inr": 500.0, "upi_reference": "ABC123DEF456", "message": "Keep up the good work", "anonymous": false}
+        Successful response (200):
+            {"message": "Donation recorded", "donation_id": 456}"""
     if current_user.role != 'donor':
         return jsonify({'error': 'Only donors can confirm donations'}), 403
     try:
@@ -981,6 +1176,16 @@ def api_donations_confirm():
 @admin_required
 def admin_donations():
     # Filters
+    """Render the admin donations view with optional filtering and CSV export.
+    Parameters:
+        - status (str, optional): Query parameter to filter donations by status.
+        - ngo_id (int, optional): Query parameter to filter donations by NGO id.
+        - export (str, optional): If set to 'csv', triggers a downloadable CSV of the filtered donations.
+    Returns:
+        - flask.Response: If export='csv', returns a CSV file attachment response; otherwise returns an HTML response rendering the admin donations template with the donations and NGO list.
+    Examples:
+        - GET /admin/donations?status=completed&ngo_id=5
+        - GET /admin/donations?export=csv"""
     status = request.args.get('status')
     ngo_id = request.args.get('ngo_id', type=int)
     q = Donation.query
@@ -1011,6 +1216,18 @@ def admin_donations():
 @login_required
 @admin_required
 def admin_set_donation_status(donation_id: int):
+    """Set the status of a donation using the 'status' form field; returns JSON for AJAX/JSON requests or redirects with flash messages for normal requests.
+    Parameters:
+        - donation_id (int): ID of the Donation record to update.
+    Returns:
+        - Response: A Flask Response object. For AJAX or requests that accept JSON, returns JSON:
+            - On success: {'success': True, 'id': <id>, 'status': <new_status>} (200).
+            - On invalid status: {'success': False, 'error': 'Invalid status'} (400).
+            - On server error: {'success': False, 'error': '<error message>'} (500).
+    For regular form submissions, redirects to the referrer (or admin donations page) and sets a flash message indicating success or failure.
+    Examples:
+        - AJAX: client posts 'status' and receives JSON success/error response.
+        - Browser form: client posts 'status' and is redirected back with a flash message."""
     new_status = request.form.get('status')
     if new_status not in ('pending','pending_verification','confirmed','failed'):
         # AJAX request expects JSON
@@ -1035,6 +1252,18 @@ def admin_set_donation_status(donation_id: int):
 
 @app.route('/ngos')
 def ngos_directory():
+    """Render a paginated directory view of NGOs with optional search and filters from query parameters.
+    Parameters:
+        - q (str): Optional free-text search string. Space-separated tokens are applied as case-insensitive partial matches across organization name, description, city, and category.
+        - category (str or None): Optional category filter applied as a case-insensitive partial match against NGO.category.
+        - city (str or None): Optional city filter applied as a case-insensitive partial match against NGO.city and, if available, NGO.state.
+        - page (int): Optional page number for pagination (defaults to 1). Results are paginated with 12 items per page.
+    Returns:
+        - flask.Response: Either a rendered 'ngos.html' template with the paginated NGOs and the current filters, or a redirect to a corrected page if the requested page is out of range.
+    Examples:
+        - /ngos?q=health+education&category=nonprofit&city=Boston&page=2  -> renders page 2 of NGOs matching tokens "health" and "education", category "nonprofit", city "Boston".
+        - /ngos?city=Seattle  -> renders first page of NGOs with city/state matching "Seattle".
+        - If page is past the last available page, the user is redirected to the last valid page (or page 1 if no results)."""
     search_term = request.args.get('q', '')
     category = request.args.get('category') or None
     city = request.args.get('city') or None
@@ -1102,6 +1331,11 @@ def volunteer_event_detail(event_id: int):
 @app.route('/ngo/events')
 @login_required
 def ngo_events():
+    """Render a paginated, filterable list of events belonging to the logged-in NGO.
+    Parameters:
+        - None: This Flask view accepts no direct arguments; it relies on Flask globals (current_user, request) to determine authentication and to read filter/query parameters (q, status, category, date_from, date_to, page).
+    Returns:
+        - Response: A Flask response that renders 'ngo/events.html' with the paginated Event results and the current filter values, or a redirect to the dashboard with a flash message if the current user is not an NGO or the NGO profile is not found."""
     if current_user.role != 'ngo':
         flash('Access denied. NGO access required.', 'error')
         return redirect(url_for('dashboard'))
@@ -1154,6 +1388,11 @@ def _now_utc():
 
 # ===== Automatic maintenance: deactivate ended events/slots and complete bookings =====
 def _run_maintenance_if_due():
+    """Run periodic maintenance if due (at most once every 10 minutes) to update time slots, events, and bookings in the database.
+    Parameters:
+        - None: This function accepts no parameters.
+    Returns:
+        - None: Performs in-place database updates and commits; errors are handled silently and no value is returned."""
     try:
         last = app.config.get('LAST_MAINTENANCE_AT')
         now = _now_utc()
@@ -1225,6 +1464,11 @@ def _maintenance_hook():
 @app.route('/ngo/events/<int:event_id>/attendance', methods=['GET'])
 @login_required
 def ngo_attendance_qr(event_id: int):
+    """Render the NGO attendance QR page for a given event after verifying the current user is the event's NGO owner and validating an optional time slot.
+    Parameters:
+        - event_id (int): ID of the event whose attendance QR page should be displayed.
+    Returns:
+        - Response: Flask response — renders 'ngo/attendance_qr.html' with ngo, event, and optional time_slot on success, or issues a redirect (with flashed error messages) when access is denied or resources are missing."""
     if current_user.role != 'ngo':
         flash('Access denied. NGO access required.', 'error')
         return redirect(url_for('dashboard'))
@@ -1249,6 +1493,11 @@ def ngo_attendance_qr(event_id: int):
 @csrf.exempt
 def api_attendance_token():
     # Only NGO users can generate tokens
+    """Generate a one-time attendance token (QR) for an NGO's event or specific time slot, deactivating prior active tokens and returning token details as JSON.
+    Parameters:
+        - None: The function takes no direct parameters; it reads JSON from the Flask request body with required 'event_id' (int) and optional 'time_slot_id' (int), and uses current_user from the Flask context.
+    Returns:
+        - flask.Response: A Flask JSON response. On success (200) returns {'token': str, 'expires_at': ISO8601 str, 'ttl_minutes': int}. On error returns {'error': str} with an appropriate HTTP status code: 403 for forbidden (non-NGO user or access denied), 400 for invalid time slot, and 500 for internal errors."""
     if current_user.role != 'ngo':
         return jsonify({'error': 'Only NGO users can generate attendance tokens'}), 403
     try:
@@ -1291,6 +1540,11 @@ def api_attendance_token():
 @login_required
 def attend_page():
     # Volunteers land here after scanning the QR
+    """Handle volunteer attendance page after scanning a QR token.
+    Parameters:
+        - None (NoneType): The view takes no direct arguments. It reads the attendance token from the incoming request query parameters ('t' or 'token') and looks up related Event and optional TimeSlot records.
+    Returns:
+        - Response: A Flask response which is either a redirect to the dashboard with an error message if the token is missing, invalid, or expired, or a rendered 'volunteer/attend_scan.html' template with the token, event, and optional time_slot when the token is valid."""
     tok = request.args.get('t') or request.args.get('token')
     if not tok:
         flash('Invalid or missing token.', 'error')
@@ -1317,6 +1571,11 @@ def volunteer_scan_qr():
 @csrf.exempt
 def api_attendance_checkin():
     # Only volunteers can check in
+    """Handle volunteer attendance check-in using a submitted token, validate token and booking, record check-in, compute hours and points, and update related records.
+    Parameters:
+        - None (None): No direct function parameters. Expects a JSON payload from the Flask request with key 'token' and uses the current_user context (must be a volunteer).
+    Returns:
+        - tuple: (Flask Response (JSON), int). On success returns JSON {'message': 'Check-in recorded', 'booking_id': int, 'hours': float, 'points': int} with HTTP 200. On failure returns JSON {'error': '...'} with an appropriate HTTP status code (403 for permission, 400 for bad request/token/expired, 404 for missing booking, 500 for internal errors)."""
     if current_user.role != 'volunteer':
         return jsonify({'error': 'Only volunteers can check in'}), 403
     try:
@@ -1384,6 +1643,11 @@ def api_attendance_checkin():
 @app.route('/ngo/events/new', methods=['GET', 'POST'])
 @login_required
 def ngo_create_event():
+    """Handle NGO event creation and time-slot processing for the NGO event creation view.
+    Parameters:
+        - None
+    Returns:
+        - flask.Response: Flask response object — on GET renders the event creation template; on successful POST validates input, creates Event and optional TimeSlot records, commits to the database and redirects to the NGO events list with a success flash; on access control failure or validation errors redirects to the dashboard or re-renders the form and flashes an error."""
     if current_user.role != 'ngo':
         flash('Access denied. NGO access required.', 'error')
         return redirect(url_for('dashboard'))
@@ -1474,6 +1738,11 @@ def ngo_create_event():
 @app.route('/ngo/events/<int:event_id>')
 @login_required
 def ngo_view_event(event_id):
+    """Render the NGO's event detail page after verifying the current user is an NGO and owns the event; loads related time slots and bookings.
+    Parameters:
+        - event_id (int): ID of the event to display.
+    Returns:
+        - Response: A Flask response object — on success renders 'ngo/event_view.html' with event, time_slots, bookings, ngo, and now_ts; on failure redirects to the dashboard or the NGO events page with an error flash message."""
     if current_user.role != 'ngo':
         flash('Access denied. NGO access required.', 'error')
         return redirect(url_for('dashboard'))
@@ -1496,6 +1765,13 @@ def ngo_view_event(event_id):
 @app.route('/ngo/events/<int:event_id>/edit', methods=['GET', 'POST'])
 @login_required
 def ngo_edit_event(event_id):
+    """Render and handle the NGO event edit form; ensures the current user is the owning NGO, updates event fields from POST data, commits changes, and returns appropriate redirects or the edit form.
+    Parameters:
+        - event_id (int): ID of the event to edit.
+    Returns:
+        - flask.Response: A redirect response on access denial or successful update, or a rendered template response for the edit form on GET or when POST processing fails.
+    Examples:
+        - Used as a Flask view for the route '/ngo/events/<int:event_id>/edit' handling both GET (show form) and POST (process edits) requests."""
     if current_user.role != 'ngo':
         flash('Access denied. NGO access required.', 'error')
         return redirect(url_for('dashboard'))
@@ -1539,6 +1815,11 @@ def ngo_edit_event(event_id):
 @app.route('/ngo/events/<int:event_id>/delete', methods=['POST'])
 @login_required
 def ngo_delete_event(event_id):
+    """Delete an event owned by the currently authenticated NGO user, removing related bookings and time slots, and redirect to the NGO events listing.
+    Parameters:
+        - event_id (int): ID of the event to delete.
+    Returns:
+        - flask.wrappers.Response: A Flask redirect response to the NGO events page on success or to the dashboard on access/profile errors; flash messages indicate success or failure."""
     if current_user.role != 'ngo':
         flash('Access denied. NGO access required.', 'error')
         return redirect(url_for('dashboard'))
@@ -1572,6 +1853,11 @@ def ngo_delete_event(event_id):
 @app.route('/ngo/events/<int:event_id>/toggle-status', methods=['POST'])
 @login_required
 def ngo_toggle_event_status(event_id):
+    """Toggle the active/inactive status of an event owned by the current NGO user and redirect to the event view.
+    Parameters:
+        - event_id (int): The ID of the event to toggle.
+    Returns:
+        - flask.Response: A Flask redirect response that sends the user to the event view on success, or to the dashboard/NGO events page on access errors; status messages are flashed to the user."""
     if current_user.role != 'ngo':
         flash('Access denied. NGO access required.', 'error')
         return redirect(url_for('dashboard'))
@@ -1602,6 +1888,11 @@ def ngo_toggle_event_status(event_id):
 @app.route('/volunteer/certificates')
 @login_required
 def volunteer_certificates():
+    """Retrieve and render certificates for events where the logged-in user is a volunteer and was marked present.
+    Parameters:
+        - None: This view takes no direct parameters and relies on flask's current_user and the database session.
+    Returns:
+        - flask.Response: A redirect response if access is denied or the volunteer profile is missing; otherwise renders 'volunteer/certificates.html' with a list of certificate dicts (keys: 'event_title', 'ngo_name', 'issue_date', 'hours', 'certificate_id')."""
     if current_user.role != 'volunteer':
         flash('Access denied. Volunteer privileges required.', 'error')
         return redirect(url_for('dashboard'))
@@ -1648,6 +1939,11 @@ def volunteer_certificates():
 @app.route('/volunteer/certificate/<certificate_id>')
 @login_required
 def volunteer_certificate_view(certificate_id):
+    """Render the volunteer certificate view for a given certificate identifier, enforcing volunteer-only access and loading booking, event, and NGO details.
+    Parameters:
+        - certificate_id (str): Certificate identifier string expected to include event and booking IDs separated by '-' (e.g., '...-<event_id>-<booking_id>').
+    Returns:
+        - flask.Response: A Flask response object. On success renders 'volunteer/certificate_view.html' populated with volunteer, event, hours, NGO representative, title, issue date, and certificate_id. If the current user is not a volunteer, the volunteer profile is missing, parsing or database lookups fail, or another error occurs, flashes an error message and redirects to the dashboard or the volunteer certificates list."""
     if current_user.role != 'volunteer':
         flash('Access denied. Volunteer privileges required.', 'error')
         return redirect(url_for('dashboard'))
@@ -1690,6 +1986,18 @@ def volunteer_certificate_view(certificate_id):
 # API Routes
 @app.route('/api/events')
 def get_events():
+    """Return a JSON response with all active events and their associated NGO names.
+    Parameters:
+        - None: This function takes no parameters; it reads active events from the database.
+    Returns:
+        - flask.Response: A Flask JSON response containing a list of event objects. Each object includes:
+            - id (int)
+            - title (str)
+            - description (str)
+            - location (str)
+            - start_date (str, ISO 8601)
+            - end_date (str, ISO 8601)
+            - ngo_name (str) — the organization's name retrieved via the event's ngo_id."""
     events = Event.query.filter_by(is_active=True).all()
     return jsonify([{
         'id': event.id,
@@ -1703,6 +2011,11 @@ def get_events():
 
 @app.route('/api/events/<int:event_id>/slots')
 def get_event_slots(event_id):
+    """Return a JSON response containing all available time slots for a given event.
+    Parameters:
+        - event_id (int): The ID of the event to fetch available time slots for.
+    Returns:
+        - flask.Response: JSON array of available time slots. Each item contains 'id', 'start_time' (ISO 8601 string), 'end_time' (ISO 8601 string), and 'available_spots' (int)."""
     slots = TimeSlot.query.filter_by(event_id=event_id, is_available=True).all()
     return jsonify([{
         'id': slot.id,
@@ -1714,6 +2027,21 @@ def get_event_slots(event_id):
 @app.route('/api/book-slot', methods=['POST'])
 @login_required
 def book_slot():
+    """Book a time slot for the currently authenticated volunteer for a specified event.
+    Parameters:
+        - slot_id (int): ID of the time slot to book. Provided in the incoming request JSON as 'slot_id'.
+        - event_id (int): ID of the event for which the slot is requested. Provided in the incoming request JSON as 'event_id'.
+        - current_user (object): Implicit Flask-authenticated user context; must have role 'volunteer'.
+        - db/session and models: Implicit application database session and models (Volunteer, Booking, TimeSlot) used by the function.
+    Returns:
+        - flask.Response: JSON response. On success returns {"message": "Slot booked successfully"} with HTTP 200.
+    On client errors returns JSON {"error": "..."} with HTTP 400 or 403 (e.g., missing fields, not a volunteer,
+    slot not available, already booked). On unexpected failures returns JSON {"error": "Booking failed: <msg>"} with HTTP 500.
+    The function uses database row locking and commits/rollbacks to avoid race conditions when updating slot counts.
+    Examples:
+        - Request JSON body: {"slot_id": 123, "event_id": 45}
+        - Success: {"message": "Slot booked successfully"}
+        - Error: {"error": "Slot not available"} (HTTP 400)"""
     if current_user.role != 'volunteer':
         return jsonify({'error': 'Only volunteers can book slots'}), 403
     
@@ -1775,6 +2103,20 @@ def book_slot():
 @app.route('/api/my-bookings')
 @login_required
 def api_my_bookings():
+    """Return the authenticated volunteer's most recent bookings as a JSON response.
+    Parameters:
+        - None
+    Returns:
+        - flask.wrappers.Response: JSON response. On success returns HTTP 200 with a body like
+    {'count': int, 'items': [ { 'booking_id': int, 'event_id': int, 'event_title': str|None,
+    'time_slot_id': int|None, 'status': str, 'attendance_status': str,
+    'created_at': str|None } ... ]}. Possible error responses include HTTP 403 if the current user
+    is not a volunteer, HTTP 400 if the volunteer profile is not found, and HTTP 500 for server errors.
+    Examples:
+        - Success: {"count": 2, "items": [...]} (HTTP 200)
+        - Not a volunteer: {"error": "Only volunteers can view their bookings"} (HTTP 403)
+        - Missing volunteer profile: {"error": "Volunteer profile not found"} (HTTP 400)
+        - Server error: {"error": "<error message>"} (HTTP 500)"""
     if current_user.role != 'volunteer':
         return jsonify({'error': 'Only volunteers can view their bookings'}), 403
     try:
@@ -1806,6 +2148,11 @@ def api_my_bookings():
 @app.route('/volunteer/bookings/<int:booking_id>/cancel', methods=['POST'])
 @login_required
 def cancel_booking(booking_id: int):
+    """Cancel a volunteer's booking, update the related time slot availability, and return an appropriate Flask response.
+    Parameters:
+        - booking_id (int): ID of the booking to cancel.
+    Returns:
+        - flask.Response or tuple: A Flask response indicating the outcome. On success, returns a JSON success message for AJAX/JSON requests or a redirect for form submissions. On failure returns a JSON error with an appropriate HTTP status code (e.g., 400, 403, 500)."""
     if current_user.role != 'volunteer':
         return jsonify({'error': 'Only volunteers can cancel bookings'}), 403
     try:
@@ -1850,6 +2197,14 @@ def on_join(data):
 
 @socketio.on('send_message')
 def handle_message(data):
+    """Handle an incoming chat message by saving it to the database and emitting it to the specified room.
+    Parameters:
+        - data (dict): Payload with required keys:
+            - 'room' (str): target socket room to emit events to.
+            - 'receiver_id' (int | str): identifier of the message recipient.
+            - 'message' (str): text content to persist and broadcast.
+    Returns:
+        - None: Persists a Message to the database and emits a 'receive_message' event on success; on exception, rolls back the transaction and emits an 'error' event to the same room."""
     room = data['room']
     try:
         message = Message(
@@ -2021,6 +2376,14 @@ def admin_users():
 @admin_required
 @admin_permission_required('manage_users')
 def admin_set_user_active(user_id: int):
+    """Set a user's active status from form data, commit the change, and return JSON for AJAX requests or redirect for regular requests.
+    Parameters:
+        - user_id (int): ID of the user to update.
+    Returns:
+        - flask.Response: For AJAX or requests that accept JSON, returns a JSON response: on success {'success': True, 'id': int, 'is_active': bool}; on failure {'success': False, 'error': str} with HTTP 500. For non-AJAX requests, flashes a success or error message and redirects to the request referrer or the admin users page.
+    Examples:
+        - POSTing form data with 'active' = '1', 'true', 'yes', or 'on' will set user.is_active = True; any other value sets it to False.
+        - On database error, the transaction is rolled back and an error response/flash is provided."""
     try:
         user = User.query.get_or_404(user_id)
         active_raw = (request.form.get('active') or '').lower()
@@ -2265,6 +2628,19 @@ def admin_audit_logs():
 @admin_required
 @admin_permission_required('view_audit_logs')
 def admin_clear_audit_logs():
+    """Clear admin audit logs based on form inputs ('older_than' or 'range').
+    Parameters:
+        - request (flask.Request): Implicit Flask request object; expects form fields:
+            - mode: 'older_than' or 'range'
+            - cutoff_date: YYYY-MM-DD (required if mode == 'older_than')
+            - date_from, date_to: YYYY-MM-DD (required if mode == 'range')
+    Also inspects headers 'X-Requested-With' and 'Accept' to choose JSON vs HTML response.
+        - db (SQLAlchemy session, implicit): Database/session globals used to delete records and to commit or rollback transactions.
+    Returns:
+        - flask.Response: For AJAX/JSON requests returns JSON with {'success': True, 'deleted': int} on success or {'success': False, 'error': str} with HTTP 400 on failure. For normal requests redirects back to the referrer (or admin audit logs page) and sets a flash message indicating success or failure.
+    Examples:
+        - mode=older_than, cutoff_date=2025-01-01 -> deletes logs with timestamp < 2025-01-01.
+        - mode=range, date_from=2025-01-01, date_to=2025-01-31 -> deletes logs from 2025-01-01 through 2025-01-31 (inclusive)."""
     try:
         mode = request.form.get('mode')  # 'older_than' or 'range'
         deleted = 0
@@ -2303,6 +2679,14 @@ def admin_clear_audit_logs():
 @admin_required
 @admin_permission_required('view_audit_logs')
 def admin_clear_audit_logs_preview():
+    """Preview count of admin audit log entries that would be cleared based on provided query parameters.
+    Parameters:
+        - mode (str): Operation mode; 'older_than' to count logs older than cutoff_date, or 'range' to count logs between date_from and date_to.
+        - cutoff_date (str): Required when mode == 'older_than'. Date in 'YYYY-MM-DD' format; counts logs with timestamp < cutoff_date.
+        - date_from (str): Required when mode == 'range'. Start date in 'YYYY-MM-DD' format (inclusive).
+        - date_to (str): Required when mode == 'range'. End date in 'YYYY-MM-DD' format (inclusive).
+    Returns:
+        - flask.Response: JSON response. On success returns {'success': True, 'count': int}. On missing/invalid parameters returns {'error': str} with HTTP 400. On exceptions returns {'success': False, 'error': str} with HTTP 400."""
     try:
         mode = request.args.get('mode')
         if mode == 'older_than':
@@ -2379,6 +2763,15 @@ def admin_ngos():
 @admin_required
 @admin_permission_required('manage_ngos')
 def admin_set_ngo_verified(ngo_id: int):
+    """Set the verification status for an NGO identified by ngo_id based on form input and respond as JSON for AJAX/JSON clients or flash and redirect for normal requests.
+    Parameters:
+        - ngo_id (int): ID of the NGO to update.
+    Returns:
+        - flask.Response or tuple: For AJAX or when the client accepts JSON, returns a JSON response with {'success': True, 'id': int, 'is_verified': bool} on success or {'success': False, 'error': str} with HTTP 500 on failure.
+        - werkzeug.wrappers.Response: For regular form submissions, flashes a success or error message and returns a redirect to the request referrer or the admin NGO list.
+    Examples:
+        - AJAX/JSON client: POST with form field 'verified' set to 'true' returns JSON confirming the updated verification state.
+        - Browser form POST: updates the NGO, flashes "NGO verification updated" on success, and redirects back to the referring page."""
     try:
         ngo = NGO.query.get_or_404(ngo_id)
         verified_raw = (request.form.get('verified') or '').lower()
@@ -2490,6 +2883,11 @@ def admin_events():
 @admin_required
 @admin_permission_required('manage_events')
 def admin_set_event_active(event_id: int):
+    """Set the active/inactive state for an event from form data and respond with JSON for AJAX/JSON requests or a redirect for regular requests.
+    Parameters:
+        - event_id (int): ID of the event to update.
+    Returns:
+        - flask.Response: For AJAX or requests that accept JSON, returns a JSON response indicating success and the event id and is_active flag, or an error JSON with HTTP 500 on failure. For regular requests, flashes a success or error message and redirects to the referrer or the admin events page."""
     try:
         event = Event.query.get_or_404(event_id)
         active_raw = (request.form.get('active') or '').lower()
