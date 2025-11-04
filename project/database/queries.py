@@ -9,6 +9,17 @@ from datetime import datetime, timedelta
 import json
 
 class DatabaseQueries:
+    """
+    Helper class providing common SQLAlchemy query methods for users, NGOs, events, bookings, messages and analytics.
+    Parameters:
+        - db (object): Database accessor/session provider used for raw SQL execution and constructing query objects (expects .session).
+        - models (module/object): Namespace containing ORM model classes (User, NGO, Event, TimeSlot, Booking, Volunteer, Donor, Message, etc.).
+    Processing Logic:
+        - Aggregations and leaderboards use DB-side aggregation (count, sum) and join/group_by queries for performance; get_volunteer_stats runs raw SQL text queries.
+        - Search methods perform case-insensitive partial matches (ilike with wildcards) across multiple text fields.
+        - Recommendation logic scores events by overlapping skills and interest/category matches; missing volunteer/donor records return empty lists or broader defaults.
+        - Many methods accept an optional limit or filter parameter and return ORM query results or empty collections when no matches are found.
+    """
     def __init__(self, db, models):
         self.db = db
         self.models = models

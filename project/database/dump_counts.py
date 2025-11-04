@@ -8,6 +8,11 @@ from database.models import db, User, NGO, Volunteer, Donor, Event, Project, Mes
 
 
 def main():
+    """Print counts of database records for various models within the Flask application context.
+    Parameters:
+        - None: This function does not accept any parameters.
+    Returns:
+        - None: Prints the counts of Users, NGOs, Volunteers, Donors, Events, Projects, Messages, Resources, TimeSlots, Bookings, and AdminAuditLogs to standard output and returns None."""
     with app.app_context():
         print(f"Users: {User.query.count()}")
         print(f"NGOs: {NGO.query.count()}")

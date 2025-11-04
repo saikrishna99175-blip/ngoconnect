@@ -13,6 +13,12 @@ from pathlib import Path
 import builtins as _builtins
 _orig_print = print
 def _safe_print(*args, **kwargs):
+    """Safely print provided values using the original print function; if a UnicodeEncodeError occurs, fall back to an ASCII-only representation for string arguments.
+    Parameters:
+        - *args (tuple): Positional arguments to print; values that will be forwarded to the original print.
+        - **kwargs (dict): Keyword arguments forwarded to the original print (e.g., sep, end, file, flush).
+    Returns:
+        - None: Prints to the specified output stream and returns None."""
     try:
         _orig_print(*args, **kwargs)
     except UnicodeEncodeError:
